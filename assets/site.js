@@ -7,6 +7,7 @@
   const PHONE_NUMBER = '595992067705';
   function getCatalog() { return window.CRISTEC_CATALOG || window.CristecCatalog; }
   function getQuote() { return window.CristecQuote || window.CRISTEC_QUOTE; }
+  function getRoomSim() { return window.CristecRoomSim || window.CRISTEC_ROOM_SIM || null; }
 
   function normalizeText(str) {
     return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -266,12 +267,25 @@
     const whatsappText = encodeURIComponent(`Hola CRISTEC, quisiera solicitar cotización por: ${product.title} (${formatCurrency(product.price)} ${product.unit}).`);
     const whatsappUrl = `https://api.whatsapp.com/send?phone=${PHONE_NUMBER}&text=${whatsappText}`;
 
+    const RoomSim = getRoomSim();
+    const detailLightCount = RoomSim ? RoomSim.getLightCountForProduct(product) : 0;
+    const detailSocketCount = RoomSim ? RoomSim.getSocketCountForProduct(product) : 0;
+    const detailAcEnabled = product.kind === 'ir';
+    const showDetailRoom = Boolean(RoomSim && (detailLightCount > 0 || detailAcEnabled));
+    let detailRoomState = showDetailRoom
+      ? RoomSim.syncRoomState(null, { lightCount: detailLightCount, acEnabled: detailAcEnabled, socketCount: detailSocketCount })
+      : null;
+    const roomSlotHtml = showDetailRoom ? '<div id="detail-room-sim" class="detail-room-wrap"></div>' : '';
+
     // Build preview element
     let galleryHtml = '';
     if (product.kind === 'touch') {
-      const rings = Array.from({ length: product.modules }, () => '<div class="touch-ring"></div>').join('');
+      const rings = Array.from({ length: product.modules }, (_, idx) =>
+        `<button type="button" class="touch-ring is-on" data-detail-light="${idx}" aria-pressed="true" aria-label="Canal táctil ${idx + 1} (encendido)" title="Tocá para apagar la luz ${idx + 1}"><span class="touch-ring-dot"></span></button>`
+      ).join('');
       galleryHtml = `
-        <div id="detail-touch-preview" class="switch-product black-glass" style="transform:none;width:170px;height:260px;">
+        ${roomSlotHtml}
+        <div id="detail-touch-preview" class="switch-product black-glass" style="transform:none;width:160px;height:240px;">
           <span class="wifi-icon">Wi-Fi</span>
           <div class="rings-wrapper">${rings}</div>
           <span class="device-brand">CRISTEC</span>
@@ -284,10 +298,11 @@
       `;
     } else if (product.kind === 'ir') {
       galleryHtml = `
-        <div class="ac-controller-render" style="transform:none;width:140px;height:140px;">
-          <span style="font-size:42px;">⏻</span>
+        ${roomSlotHtml}
+        <button type="button" id="detail-ac-toggle" class="ac-controller-render is-on" aria-pressed="true" aria-label="Alternar aire acondicionado IR" style="transform:none;width:128px;height:128px;display:flex;">
+          <span style="font-size:40px;">⏻</span>
           <small style="bottom:14px;font-size:10px;">IR / AC 360°</small>
-        </div>
+        </button>
       `;
     } else if (product.kind === 'cable') {
       galleryHtml = `
@@ -311,37 +326,28 @@
     } else {
       // Electrical modular plate (standard 3-module 4x2 architectural frame)
       const detailSocketHtml = '<div class="module-slot mod-socket"><div class="socket-receptacle"><div class="socket-holes"><div class="hole-universal hole-pin"></div><div class="hole-universal hole-pin"></div></div><div class="hole-ground"></div></div></div>';
-      const detailSwitchHtml = '<div class="module-slot mod-switch"><div class="mod-switch-indicator"></div></div>';
+      const makeDetailSwitch = (idx) => `<button type="button" class="module-slot mod-switch is-on" data-detail-light="${idx}" aria-pressed="true" aria-label="Interruptor de luz ${idx + 1} (encendida)" title="Tocá para apagar la luz ${idx + 1}"><span class="mod-switch-label">L${idx + 1}</span><div class="mod-switch-indicator"></div></button>`;
       const detailBlankHtml = '<div class="module-slot mod-blank"></div>';
 
-      let slotsHtml = '';
+      let slotsArr = [];
       if (product.kind === 'switch') {
-        if (product.modules === 1) {
-          slotsHtml = `${detailBlankHtml}${detailSwitchHtml}${detailBlankHtml}`;
-        } else if (product.modules === 2) {
-          slotsHtml = `${detailSwitchHtml}${detailBlankHtml}${detailSwitchHtml}`;
-        } else {
-          slotsHtml = `${detailSwitchHtml}${detailSwitchHtml}${detailSwitchHtml}`;
-        }
+        if (product.modules === 1) slotsArr = ['blank', 'switch', 'blank'];
+        else if (product.modules === 2) slotsArr = ['switch', 'blank', 'switch'];
+        else slotsArr = ['switch', 'switch', 'switch'];
       } else if (product.kind === 'socket') {
-        if (product.modules === 1) {
-          slotsHtml = `${detailBlankHtml}${detailSocketHtml}${detailBlankHtml}`;
-        } else if (product.modules === 2) {
-          slotsHtml = `${detailSocketHtml}${detailBlankHtml}${detailSocketHtml}`;
-        } else {
-          slotsHtml = `${detailSocketHtml}${detailSocketHtml}${detailSocketHtml}`;
-        }
+        if (product.modules === 1) slotsArr = ['blank', 'socket', 'blank'];
+        else if (product.modules === 2) slotsArr = ['socket', 'blank', 'socket'];
+        else slotsArr = ['socket', 'socket', 'socket'];
       } else {
-        if (product.modules === 1) {
-          slotsHtml = `${detailSwitchHtml}${detailBlankHtml}${detailSocketHtml}`;
-        } else if (product.modules === 2) {
-          slotsHtml = `${detailSwitchHtml}${detailSwitchHtml}${detailSocketHtml}`;
-        } else {
-          slotsHtml = `${detailSwitchHtml}${detailSocketHtml}${detailSocketHtml}`;
-        }
+        if (product.modules === 1) slotsArr = ['switch', 'blank', 'socket'];
+        else if (product.modules === 2) slotsArr = ['switch', 'switch', 'socket'];
+        else slotsArr = ['switch', 'socket', 'socket'];
       }
+      let swIdx = 0;
+      const slotsHtml = slotsArr.map(s => s === 'switch' ? makeDetailSwitch(swIdx++) : s === 'socket' ? detailSocketHtml : detailBlankHtml).join('');
       galleryHtml = `
-        <div id="detail-plate-preview" class="mech-plate white-plate" style="transform:none;width:170px;height:250px;">
+        ${roomSlotHtml}
+        <div id="detail-plate-preview" class="mech-plate white-plate" style="transform:none;width:160px;height:236px;">
           <div class="mech-frame">${slotsHtml}</div>
         </div>
         <div style="margin-top:20px;display:flex;gap:10px;align-items:center;">
@@ -449,11 +455,96 @@
         }
       });
     }
+
+    // Interactive room simulator sync inside product detail view
+    const detailRoomContainer = document.getElementById('detail-room-sim');
+    if (showDetailRoom && detailRoomContainer && detailRoomState) {
+      function syncDetailRoomUI() {
+        RoomSim.updateRoomDOM(detailRoomContainer, detailRoomState, { idPrefix: 'detail-room', mode: product.category });
+        container.querySelectorAll('[data-detail-light]').forEach(function (btn) {
+          const idx = parseInt(btn.getAttribute('data-detail-light'), 10);
+          const isOn = Boolean(detailRoomState.lights[idx]);
+          btn.classList.toggle('is-on', isOn);
+          btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+          btn.setAttribute('title', 'Tocá para ' + (isOn ? 'apagar' : 'encender') + ' la luz ' + (idx + 1));
+        });
+        const acToggle = document.getElementById('detail-ac-toggle');
+        if (acToggle) {
+          acToggle.classList.toggle('is-on', Boolean(detailRoomState.acOn));
+          acToggle.setAttribute('aria-pressed', detailRoomState.acOn ? 'true' : 'false');
+        }
+      }
+
+      syncDetailRoomUI();
+
+      container.querySelectorAll('[data-detail-light]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const idx = parseInt(btn.getAttribute('data-detail-light'), 10);
+          detailRoomState = RoomSim.toggleLight(detailRoomState, idx);
+          syncDetailRoomUI();
+        });
+      });
+
+      const acToggle = document.getElementById('detail-ac-toggle');
+      if (acToggle) {
+        acToggle.addEventListener('click', function () {
+          detailRoomState = RoomSim.toggleAc(detailRoomState);
+          syncDetailRoomUI();
+        });
+      }
+
+      RoomSim.bindRoomInteractions(detailRoomContainer, {
+        onToggleLight: function (idx) {
+          detailRoomState = RoomSim.toggleLight(detailRoomState, idx);
+          syncDetailRoomUI();
+        },
+        onToggleAll: function () {
+          detailRoomState = RoomSim.toggleAllLights(detailRoomState);
+          syncDetailRoomUI();
+        },
+        onToggleAc: function () {
+          detailRoomState = RoomSim.toggleAc(detailRoomState);
+          syncDetailRoomUI();
+        }
+      });
+    }
+  }
+
+  function initHeroInteractive() {
+    const stage = document.getElementById('hero-interactive-stage');
+    if (!stage) return;
+    const buttons = stage.querySelectorAll('.hero-switch-btn');
+    const note = document.getElementById('hero-interaction-note');
+    if (!buttons.length) return;
+
+    function syncHeroStage() {
+      let lit = 0;
+      buttons.forEach(function (btn) {
+        if (btn.classList.contains('is-on')) lit++;
+      });
+      stage.classList.toggle('has-lit', lit > 0);
+      stage.setAttribute('data-lit-count', String(lit));
+      if (note) {
+        const status = lit === 0 ? 'Todas apagadas' : lit === 1 ? '1 luz encendida' : lit + ' luces encendidas';
+        note.textContent = 'Tocá los interruptores para probar · ' + status;
+      }
+    }
+
+    buttons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const next = !btn.classList.contains('is-on');
+        btn.classList.toggle('is-on', next);
+        btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+        syncHeroStage();
+      });
+    });
+    syncHeroStage();
   }
 
   function init() {
     initMobileMenu();
     initSearchForm();
+    initHeroInteractive();
     renderHomeProducts();
     renderCatalogPage();
     renderProductDetailPage();

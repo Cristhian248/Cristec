@@ -28,6 +28,9 @@ const path = require('node:path');
     for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,100));if(await js('document.querySelectorAll("#home-products .product-card").length >= 6'))break;}
     const homeCards = await js('document.querySelectorAll("#home-products .product-card").length');
     assert.ok(homeCards >= 6, 'Home displays featured products in grid: got ' + homeCards);
+    assert.equal(await js(`document.querySelector('#hero-interactive-stage').getAttribute('data-lit-count')`), '2', 'Hero starts with 2 lit switches');
+    await js(`document.querySelector('#hero-interactive-stage [data-hero-light="2"]').click()`);
+    assert.equal(await js(`document.querySelector('#hero-interactive-stage').getAttribute('data-lit-count')`), '3', 'Hero switch toggles on click');
     const homeShot = await cdp('Page.captureScreenshot',{format:'png'});
     fs.writeFileSync(path.join(out,'cristec-home.png'),Buffer.from(homeShot.data,'base64'));
 
@@ -56,6 +59,11 @@ const path = require('node:path');
     // Test color toggle
     await js('document.querySelector("#btn-color-white").click()');
     assert.ok(await js('document.querySelector("#detail-touch-preview").classList.contains("white-glass")'));
+
+    // Test interactive room simulator in product detail
+    assert.equal(await js(`document.querySelectorAll('#detail-room-sim g[data-room-lamp]').length`), 2, 'Detail room renders 2 lamps for 2CH touch');
+    await js(`document.querySelector('[data-detail-light="0"]').click()`);
+    assert.equal(await js(`document.querySelector('#detail-room-sim .room-sim').getAttribute('data-lit-count')`), '1', 'Detail touch ring toggles room lamp');
 
     // WhatsApp link
     const waHref = await js('document.querySelector(".btn-whatsapp-large").href');

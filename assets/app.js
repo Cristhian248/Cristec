@@ -19,9 +19,12 @@
   } = window.CristecQuote;
 
   const STORAGE_KEY = 'cristec_quote_draft_v2';
+  const RoomSim = window.CristecRoomSim || window.CRISTEC_ROOM_SIM || null;
 
   // Estado en memoria mutable con inicialización desde draft guardado
   let state = loadSavedState();
+  let elecRoomState = null;
+  let autoRoomState = null;
 
   function loadSavedState() {
     try {
@@ -56,19 +59,83 @@
     }, 2200);
   }
 
-  // Renders de módulos eléctricos clásicos
-  function renderModuleHTML(type) {
+  // Renders de módulos eléctricos clásicos (interruptores interactivos)
+  function renderModuleHTML(type, lightIndex, isOn) {
     if (type === 'switch') {
-      return '<div class="module-slot mod-switch" aria-label="Módulo de interruptor"><div class="mod-switch-indicator"></div></div>';
+      const idx = typeof lightIndex === 'number' ? lightIndex : 0;
+      const on = Boolean(isOn);
+      const stateText = on ? 'encendida' : 'apagada';
+      return '<button type="button" class="module-slot mod-switch' + (on ? ' is-on' : '') + '" data-light-index="' + idx + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="Interruptor de luz ' + (idx + 1) + ' (' + stateText + ')" title="Tocá para ' + (on ? 'apagar' : 'encender') + ' la luz ' + (idx + 1) + '"><span class="mod-switch-label">L' + (idx + 1) + '</span><div class="mod-switch-indicator"></div></button>';
     } else if (type === 'socket') {
       return '<div class="module-slot mod-socket" aria-label="Módulo de tomacorriente universal"><div class="socket-receptacle"><div class="socket-holes"><div class="hole-universal hole-pin"></div><div class="hole-universal hole-pin"></div></div><div class="hole-ground"></div></div></div>';
     }
     return '<div class="module-slot mod-blank" aria-label="Tapa ciega / módulo vacío"></div>';
   }
 
+  function syncRoomStatesFromConfig() {
+    if (!RoomSim) return;
+    const el = state.electrica;
+    const auto = state.automatizacion;
+    elecRoomState = RoomSim.syncRoomState(elecRoomState, {
+      lightCount: RoomSim.getLightCountForElectrica(el.tipoInstalacion, el.puntos),
+      acEnabled: false,
+      socketCount: RoomSim.getSocketCountForElectrica(el.tipoInstalacion, el.puntos)
+    });
+    autoRoomState = RoomSim.syncRoomState(autoRoomState, {
+      lightCount: RoomSim.getLightCountForDomotica(auto.puntos),
+      acEnabled: auto.acEnabled,
+      socketCount: 0
+    });
+  }
+
+  function refreshElecVisuals() {
+    if (!RoomSim || !elecRoomState) return;
+    const plateFrame = document.getElementById('plate-frame-elec');
+    if (plateFrame) {
+      plateFrame.querySelectorAll('[data-light-index]').forEach(btn => {
+        const idx = parseInt(btn.getAttribute('data-light-index'), 10);
+        const isOn = Boolean(elecRoomState.lights[idx]);
+        btn.classList.toggle('is-on', isOn);
+        btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+        btn.setAttribute('aria-label', 'Interruptor de luz ' + (idx + 1) + ' (' + (isOn ? 'encendida' : 'apagada') + ')');
+        btn.setAttribute('title', 'Tocá para ' + (isOn ? 'apagar' : 'encender') + ' la luz ' + (idx + 1));
+      });
+    }
+    const roomElec = document.getElementById('room-sim-elec');
+    if (roomElec) {
+      RoomSim.updateRoomDOM(roomElec, elecRoomState, { idPrefix: 'elec-room', mode: 'electrica' });
+    }
+  }
+
+  function refreshAutoVisuals() {
+    if (!RoomSim || !autoRoomState) return;
+    const ringsContainer = document.getElementById('rings-container-auto');
+    if (ringsContainer) {
+      ringsContainer.querySelectorAll('[data-light-index]').forEach(btn => {
+        const idx = parseInt(btn.getAttribute('data-light-index'), 10);
+        const isOn = Boolean(autoRoomState.lights[idx]);
+        btn.classList.toggle('is-on', isOn);
+        btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+        btn.setAttribute('aria-label', 'Canal táctil ' + (idx + 1) + ' (' + (isOn ? 'encendido' : 'apagado') + ')');
+        btn.setAttribute('title', 'Tocá para ' + (isOn ? 'apagar' : 'encender') + ' la luz ' + (idx + 1));
+      });
+    }
+    const acBtn = document.getElementById('ac-render-auto');
+    if (acBtn) {
+      const acOn = Boolean(autoRoomState.acEnabled && autoRoomState.acOn);
+      acBtn.classList.toggle('is-on', acOn);
+      acBtn.setAttribute('aria-pressed', acOn ? 'true' : 'false');
+    }
+    const roomAuto = document.getElementById('room-sim-auto');
+    if (roomAuto) {
+      RoomSim.updateRoomDOM(roomAuto, autoRoomState, { idPrefix: 'auto-room', mode: 'automatizacion' });
+    }
+  }
+
   // Actualización integral de la interfaz
   function updateUI() {
     const calc = calculateQuote(state);
+    syncRoomStatesFromConfig();
 
     // Sincronizar vista activa
     document.querySelectorAll('[data-view-panel]').forEach(panel => {
@@ -117,7 +184,19 @@
         if (el.puntos === 2) slots = ['switch', 'switch', 'socket'];
         if (el.puntos === 3) slots = ['switch', 'socket', 'socket'];
       }
-      plateFrame.innerHTML = slots.map(renderModuleHTML).join('');
+      let switchIdx = 0;
+      plateFrame.innerHTML = slots.map(slotType => {
+        if (slotType === 'switch') {
+          const idx = switchIdx++;
+          const isOn = elecRoomState ? Boolean(elecRoomState.lights[idx]) : true;
+          return renderModuleHTML(slotType, idx, isOn);
+        }
+        return renderModuleHTML(slotType);
+      }).join('');
+    }
+    const roomElec = document.getElementById('room-sim-elec');
+    if (roomElec && RoomSim && elecRoomState) {
+      RoomSim.updateRoomDOM(roomElec, elecRoomState, { idPrefix: 'elec-room', mode: 'electrica' });
     }
 
     // Tipo de instalación y módulos en eléctrica
@@ -167,12 +246,23 @@
       switchRenderAuto.className = 'switch-product ' + (auto.color === 'white' ? 'white-glass' : 'black-glass');
       let ringsHtml = '';
       for (let i = 0; i < auto.puntos; i++) {
-        ringsHtml += '<div class="touch-ring"></div>';
+        const isOn = autoRoomState ? Boolean(autoRoomState.lights[i]) : true;
+        const stateText = isOn ? 'encendido' : 'apagado';
+        ringsHtml += '<button type="button" class="touch-ring' + (isOn ? ' is-on' : '') + '" data-light-index="' + i + '" aria-pressed="' + (isOn ? 'true' : 'false') + '" aria-label="Canal táctil ' + (i + 1) + ' (' + stateText + ')" title="Tocá para ' + (isOn ? 'apagar' : 'encender') + ' la luz ' + (i + 1) + '"><span class="touch-ring-dot"></span></button>';
       }
       ringsContainerAuto.innerHTML = ringsHtml;
     }
 
-    if (acRenderAuto) acRenderAuto.style.display = auto.acEnabled ? 'flex' : 'none';
+    if (acRenderAuto) {
+      acRenderAuto.style.display = auto.acEnabled ? 'flex' : 'none';
+      const acOn = Boolean(autoRoomState && autoRoomState.acEnabled && autoRoomState.acOn);
+      acRenderAuto.classList.toggle('is-on', acOn);
+      acRenderAuto.setAttribute('aria-pressed', acOn ? 'true' : 'false');
+    }
+    const roomAuto = document.getElementById('room-sim-auto');
+    if (roomAuto && RoomSim && autoRoomState) {
+      RoomSim.updateRoomDOM(roomAuto, autoRoomState, { idPrefix: 'auto-room', mode: 'automatizacion' });
+    }
     if (stageCaptionAuto) {
       stageCaptionAuto.textContent = auto.acEnabled ? 'Interruptor Wi-Fi + Control IR AC' : 'Placa Táctil Wi-Fi';
     }
@@ -414,6 +504,79 @@
       });
     });
 
+    // Interacciones en vivo: teclas de placa eléctrica, anillos táctiles y cuarto simulado
+    const plateFrameEl = document.getElementById('plate-frame-elec');
+    if (plateFrameEl && RoomSim) {
+      plateFrameEl.addEventListener('click', (e) => {
+        const switchBtn = e.target.closest('[data-light-index]');
+        if (!switchBtn || !elecRoomState) return;
+        const idx = parseInt(switchBtn.getAttribute('data-light-index'), 10);
+        if (!Number.isNaN(idx)) {
+          elecRoomState = RoomSim.toggleLight(elecRoomState, idx);
+          refreshElecVisuals();
+        }
+      });
+    }
+
+    const ringsContainerEl = document.getElementById('rings-container-auto');
+    if (ringsContainerEl && RoomSim) {
+      ringsContainerEl.addEventListener('click', (e) => {
+        const ringBtn = e.target.closest('[data-light-index]');
+        if (!ringBtn || !autoRoomState) return;
+        const idx = parseInt(ringBtn.getAttribute('data-light-index'), 10);
+        if (!Number.isNaN(idx)) {
+          autoRoomState = RoomSim.toggleLight(autoRoomState, idx);
+          refreshAutoVisuals();
+        }
+      });
+    }
+
+    const acBtnEl = document.getElementById('ac-render-auto');
+    if (acBtnEl && RoomSim) {
+      acBtnEl.addEventListener('click', () => {
+        if (!autoRoomState || !autoRoomState.acEnabled) return;
+        autoRoomState = RoomSim.toggleAc(autoRoomState);
+        refreshAutoVisuals();
+      });
+    }
+
+    const roomElecEl = document.getElementById('room-sim-elec');
+    if (roomElecEl && RoomSim) {
+      RoomSim.bindRoomInteractions(roomElecEl, {
+        onToggleLight: (idx) => {
+          if (!elecRoomState) return;
+          elecRoomState = RoomSim.toggleLight(elecRoomState, idx);
+          refreshElecVisuals();
+        },
+        onToggleAll: () => {
+          if (!elecRoomState) return;
+          elecRoomState = RoomSim.toggleAllLights(elecRoomState);
+          refreshElecVisuals();
+        }
+      });
+    }
+
+    const roomAutoEl = document.getElementById('room-sim-auto');
+    if (roomAutoEl && RoomSim) {
+      RoomSim.bindRoomInteractions(roomAutoEl, {
+        onToggleLight: (idx) => {
+          if (!autoRoomState) return;
+          autoRoomState = RoomSim.toggleLight(autoRoomState, idx);
+          refreshAutoVisuals();
+        },
+        onToggleAll: () => {
+          if (!autoRoomState) return;
+          autoRoomState = RoomSim.toggleAllLights(autoRoomState);
+          refreshAutoVisuals();
+        },
+        onToggleAc: () => {
+          if (!autoRoomState) return;
+          autoRoomState = RoomSim.toggleAc(autoRoomState);
+          refreshAutoVisuals();
+        }
+      });
+    }
+
     // Botón de reinicio con confirmación accesible
     const btnReset = document.getElementById('btn-reset-quote');
     if (btnReset) {
@@ -421,6 +584,8 @@
         const ok = window.confirm('¿Deseas restablecer todos los valores de la cotización a los iniciales?');
         if (ok) {
           state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+          elecRoomState = null;
+          autoRoomState = null;
           try {
             localStorage.removeItem(STORAGE_KEY);
           } catch (e) {}
